@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Live Score Bug — NCAA Top 25 & NFL</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html,body { height:100%; margin:0; background:#000; color:#fff; font-family: "Segoe UI", Roboto, Arial; }
+    .container { display:flex; height:100%; gap:20px; padding:20px; box-sizing:border-box; }
+    .panel { background:transparent; flex:1; display:flex; flex-direction:column; }
+    h2 { margin:0 0 8px 0; font-size:18px; letter-spacing:1px; text-transform:uppercase; color:#e6e6e6; }
+    .list { overflow:auto; padding:6px 0; }
+    .team { display:flex; justify-content:space-between; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06); }
+    .team .left { display:flex; gap:12px; align-items:center; }
+    .rank { width:30px; text-align:right; color:#aaa; }
+    .name { min-width:140px; font-weight:600; }
+    .meta { color:#bbb; font-size:13px; }
+    .score { font-weight:700; min-width:60px; text-align:right; }
+    /* NFL row */
+    .game { display:flex; flex-direction:column; padding:8px; border-bottom:1px solid rgba(255,255,255,0.06); }
+    .game .row { display:flex; justify-content:space-between; align-items:center; }
+    .status { font-size:12px; color:#ddd; margin-top:6px; }
+    /* small screens */
+    @media (max-width:900px) { .container { flex-direction:column; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="panel" id="ncaapanel">
+      <h2>NCAA Top 25</h2>
+      <div id="ncaalist" class="list">Loading...</div>
+    </div>
+
+    <div class="panel" id="nflpanel">
+      <h2>NFL Scores</h2>
+      <div id="nfllist" class="list">Loading...</div>
+    </div>
+  </div>
+
+<script>
+/*
+  Note: This file fetches ESPN's public JSON endpoints:
+    - NFL scoreboard: https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard
+    - College football rankings: https://site.api.espn.com/apis/site/v2/sports/football/college-football/rankings
+
+  If you hit CORS issues when loading as a local file, use the small Node proxy included in the instructions below,
+  or serve this file via a simple local web server (e.g., `npx http-server`).
+*/
+
+// Config
+const UPDATE_MS = 60 * 1000; // 60 seconds
+const useProxy = false; // set true if you use the optional proxy and change PROXY_BASE
+const PROXY_BASE = 'http://localhost:3000/proxy?url=';
+
+// Helper to fetch with optional proxy
+async function fetchJson(url) {
+  const target = useProxy ? PROXY_BASE + encodeURIComponent(url) : url;
+  const res = await fetch(target);
+  if (!res.ok) throw new Error('Fetch failed: ' + res.status);
+  return await res.json();
+}
+
+// Render Top 25 (college football rankings)
+async function updateNCAA() {
+  const el = document.getElementById('ncaalist');
+  try {
+    // ESPN rankings endpoint (public)
+    const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/college-football/rankings');
+    // data contains ranking groups; we'll find AP Top 25 (or first group)
+    let group = data?.rankings?.[0] || null;
+    if (!group) {
+      el.innerText = 'No rankings found';
+      return;
+    }
+    const teams = group.ranks?.slice(0,25) || [];
+    el.innerHTML = '';
+    teams.forEach(item => {
+      const row = document.createElement('div'); row.className='team';
+      const left = document.createElement('div'); left.className='left';
+      const rank = document.createElement('div'); rank.className='rank'; rank.textContent = item.rank;
+      const name = document.createElement('div'); name.className='name'; name.textContent = item.team?.displayName || item.team?.name || item.school;
+      const meta = document.createElement('div'); meta.className='meta'; meta.textContent = item.team?.record || (item.record ? item.record : '');
+      left.appendChild(rank); left.appendChild(name); left.appendChild(meta);
+      const score = document.createElement('div'); score.className='score'; score.textContent = item.points ? item.points + ' pts' : '';
+      row.appendChild(left); row.appendChild(score);
+      el.appendChild(row);
+    });
+  } catch (e) {
+    console.error('NCAA fetch error', e);
+    el.innerText = 'Error loading rankings — check console.';
+  }
+}
+
+// Render NFL scoreboard (today / current week)
+async function updateNFL() {
+  const el = document.getElementById('nfllist');
+  try {
+    const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+    const events = data?.events || [];
+    if (!events.length) {
+      el.innerText = 'No games found';
+      return;
+    }
+    el.innerHTML = '';
+    events.forEach(ev => {
+      const g = document.createElement('div'); g.className='game';
+      // title
+      const name = document.createElement('div'); name.className='meta'; name.textContent = ev.name || ev.shortName || ev.status?.type?.description || '';
+      // two-team rows
+      const comps = ev.competitions?.[0]?.competitors || [];
+      comps.forEach(team => {
+        const r = document.createElement('div'); r.className='row';
+        const left = document.createElement('div'); left.style.display='flex'; left.style.gap='10px'; left.style.alignItems='center';
+        const tName = document.createElement('div'); tName.className='name'; tName.textContent = team.team?.abbreviation || team.team?.displayName || team.team?.name;
+        const tMeta = document.createElement('div'); tMeta.className='meta'; tMeta.textContent = team.records?.[0]?.summary || (team.win ? 'W' : '');
+        left.appendChild(tName); left.appendChild(tMeta);
+        const right = document.createElement('div'); right.className='score'; right.textContent = team.score ?? '';
+        r.appendChild(left); r.appendChild(right);
+        g.appendChild(r);
+      });
+      const status = document.createElement('div'); status.className='status';
+      status.textContent = ev.status?.type?.shortDetail || ev.status?.type?.description || '';
+      g.appendChild(status);
+      el.appendChild(g);
+    });
+  } catch (e) {
+    console.error('NFL fetch error', e);
+    el.innerText = 'Error loading NFL scores — check console.';
+  }
+}
+
+async function updateAll() {
+  await Promise.allSettled([updateNCAA(), updateNFL()]);
+}
+
+updateAll();
+setInterval(updateAll, UPDATE_MS);
+</script>
+</body>
+</html>
